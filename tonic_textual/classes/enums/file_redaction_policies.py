@@ -24,3 +24,4 @@ class pdf_signature_policy(str, Enum):
 class pdf_synth_mode_policy(str, Enum):
     V1 = 'V1'
     V2 = 'V2'
+    V5 = 'V5'
