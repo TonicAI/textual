@@ -77,7 +77,7 @@ def test_policies(textual, created_datasets):
     assert ds.docx_comment_policy==docx_comment_policy.remove
     assert ds.docx_table_policy==docx_table_policy.redact
     assert ds.pdf_signature_policy==pdf_signature_policy.redact
-    assert ds.pdf_synth_mode_policy==pdf_synth_mode_policy.V1
+    assert ds.pdf_synth_mode_policy==pdf_synth_mode_policy.V5
 
     ds.edit(
         pdf_synth_mode_policy_name=pdf_synth_mode_policy.V2,
