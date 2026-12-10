@@ -1174,6 +1174,7 @@ class TextualNer:
             entity_linking_entities=entity_linking_entities,
             entity_linking_groups=entity_linking_groups,
             entity_linking_score_matrix=entity_linking_score_matrix,
+            language=response.get("language"),
         )
 
     def send_redact_bulk_request(
