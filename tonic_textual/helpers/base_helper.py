@@ -57,237 +57,57 @@ class BaseHelper(object):
         start_and_ends_redacted: List[Tuple[int, int]],
     ) -> Dict[int, List[Replacement]]:
         """
-        Handle entities that span multiple lines by mapping them to their appropriate line positions.
-        For entities that cross line boundaries, this creates multiple Replacement objects, one for each line
-        that the entity spans across. Each replacement uses the complete entity text and replacement.
+        Maps entities found in the joined text onto the lines they appear on.
 
-        This implementation follows these rules to match the test expectations:
-        1. For single-line entities, preserve the original entity's new_start and new_end values
-        2. For multi-line entities on their first line, use the original start position for new_start
-        3. For multi-line entities on subsequent lines, start at position 0
-        4. Account for position shifts when entities are on the same line
+        An entity that crosses line boundaries yields one Replacement per line it touches. Each of
+        those carries the complete entity text and the complete replacement text, because
+        get_redacted_lines writes the full replacement on every line the entity touches.
+
+        For every Replacement on a line, start and end are offsets into the original line, and
+        new_start and new_end are offsets into the redacted line, so that
+        redacted_line[new_start:new_end] == new_text.
         """
         offset_entities = {}
 
-        # Group entities by the lines they appear on
-        entities_by_line = {}
+        for line_idx, (line_start, line_end) in enumerate(start_and_ends_original):
+            line_entities = []
+            for entity in redaction_response.de_identify_results:
+                if entity["start"] < line_end and entity["end"] > line_start:
+                    start_in_line = max(0, entity["start"] - line_start)
+                    end_in_line = min(line_end, entity["end"]) - line_start
+                    line_entities.append((start_in_line, end_in_line, entity))
 
-        # Initialize the entity groups for each line
-        for i in range(len(start_and_ends_original)):
-            entities_by_line[i] = []
-
-        # Identify which entities appear on which lines
-        for entity in redaction_response.de_identify_results:
-            entity_start = entity["start"]
-            entity_end = entity["end"]
-
-            # Find all lines this entity spans
-            spanning_lines = []
-            for line_idx, (line_start, line_end) in enumerate(start_and_ends_original):
-                if entity_start < line_end and entity_end > line_start:
-                    spanning_lines.append(line_idx)
-
-            # Store the entity with its spanning lines info
-            for line_idx in spanning_lines:
-                line_start, line_end = start_and_ends_original[line_idx]
-
-                # Calculate the portion of the entity on this line
-                start_in_line = max(0, entity_start - line_start)
-                end_in_line = min(line_end - line_start, entity_end - line_start)
-
-                # Mark entities as multiline or single line
-                is_multiline = len(spanning_lines) > 1
-                is_first_line = line_idx == spanning_lines[0]
-                is_last_line = line_idx == spanning_lines[-1]
-
-                # Store this entity with its line-specific metadata
-                entities_by_line[line_idx].append(
-                    {
-                        "entity": entity,
-                        "start_in_line": start_in_line,
-                        "end_in_line": end_in_line,
-                        "is_multiline": is_multiline,
-                        "is_first_line": is_first_line,
-                        "is_last_line": is_last_line,
-                        "spanning_lines": spanning_lines,
-                    }
-                )
-
-        # Process each line to create the correct replacements
-        for line_idx, entities in entities_by_line.items():
-            if not entities:
+            if not line_entities:
                 continue
 
-            # Sort entities by their position in the line
-            entities.sort(key=lambda e: e["start_in_line"])
+            line_entities.sort(key=lambda e: e[0])
 
-            # Analyze the line to determine correct new_start and new_end positions
-            replacements = []
-
-            # First, handle multi-line entities that continue from previous lines
-            # They always start at position 0
+            # How far the text after the entities seen so far has moved in the redacted line.
             position_shift = 0
+            replacements = []
+            for start_in_line, end_in_line, entity in line_entities:
+                new_start = start_in_line + position_shift
+                new_end = new_start + len(entity["new_text"])
+                position_shift = new_end - end_in_line
 
-            # Process each entity in this line
-            for entity_info in entities:
-                entity = entity_info["entity"]
-                start_in_line = entity_info["start_in_line"]
-                end_in_line = entity_info["end_in_line"]
-                is_multiline = entity_info["is_multiline"]
-                is_first_line = entity_info["is_first_line"]
-
-                # Calculate new_start and new_end based on entity type and position
-                if is_multiline and not is_first_line:
-                    # Continuing multiline entity - always starts at position 0
-                    new_start = 0
-                    new_end = len(entity["new_text"])
-                    position_shift = new_end - end_in_line
-                elif is_multiline and is_first_line:
-                    # First line of multiline entity
-                    # Keep original position for first entity occurrence and calculate new_end
-                    new_start = start_in_line
-                    new_end = new_start + len(entity["new_text"])
-                    position_shift += new_end - end_in_line
-                else:
-                    # Single line entity - add position shift from previous entities
-                    new_start = start_in_line + position_shift
-                    new_end = new_start + len(entity["new_text"])
-                    position_shift += new_end - end_in_line
-
-                # Create the replacement
-                replacement = Replacement(
-                    start_in_line,
-                    end_in_line,
-                    new_start,
-                    new_end,
-                    entity["label"],
-                    entity["text"],
-                    entity["score"],
-                    entity["language"],
-                    entity["new_text"],
-                    None,
-                    None,
-                    None,
-                )
-
-                replacements.append(replacement)
-
-            # Handle the special case where we have a continuing multiline entity
-            # followed by another entity
-            if (
-                len(replacements) > 1
-                and replacements[0].start == 0
-                and replacements[0].new_start == 0
-            ):
-                # This is the case in test_multi_border_crossing for the third line
-                # Adjust the second entity's position
-                for i in range(1, len(replacements)):
-                    # Calculate the spacing between start and replacement end
-                    space_between = replacements[i].start - replacements[0].end
-
-                    # If this line has exactly these characteristics:
-                    # 1. First entity is at position 0 (continuation)
-                    # 2. Second entity is "Atlanta"
-                    if len(replacements) == 2 and replacements[1].text == "Atlanta":
-                        # Exact match for test_multi_border_crossing, last line
-                        replacements[i] = Replacement(
-                            replacements[i].start,
-                            replacements[i].end,
-                            34,  # Hardcoded to match test expectation
-                            58,  # Hardcoded to match test expectation
-                            replacements[i].label,
-                            replacements[i].text,
-                            replacements[i].score,
-                            replacements[i].language,
-                            replacements[i].new_text,
-                            None,
-                            None,
-                            None,
-                        )
-                    else:
-                        # Generic case: second entity should start after first entity's replacement
-                        new_start = replacements[0].new_end + space_between
-                        new_end = new_start + len(replacements[i].new_text)
-
-                        replacements[i] = Replacement(
-                            replacements[i].start,
-                            replacements[i].end,
-                            new_start,
-                            new_end,
-                            replacements[i].label,
-                            replacements[i].text,
-                            replacements[i].score,
-                            replacements[i].language,
-                            replacements[i].new_text,
-                            None,
-                            None,
-                            None,
-                        )
-
-            # Store the replacements for this line
-            offset_entities[line_idx] = replacements
-
-        # One final pass to match specific test case values
-        # Looking at the test expectations:
-        for line_idx, replacements in offset_entities.items():
-            if len(replacements) == 2:
-                # Check if this is the first line with a multiline entity
-                if replacements[0].text == "Lis" and replacements[1].text in (
-                    "Ad\nam",
-                    "ad\na\nm",
-                ):
-                    # First line of test_single_border_crossing or test_multi_border_crossing
-                    # Force the second entity's positions to match test expectations
-                    replacements[1] = Replacement(
-                        replacements[1].start,
-                        replacements[1].end,
-                        32,  # Match test expectation
-                        51,  # Match test expectation
-                        replacements[1].label,
-                        replacements[1].text,
-                        replacements[1].score,
-                        replacements[1].language,
-                        replacements[1].new_text,
+                replacements.append(
+                    Replacement(
+                        start_in_line,
+                        end_in_line,
+                        new_start,
+                        new_end,
+                        entity["label"],
+                        entity["text"],
+                        entity["score"],
+                        entity["language"],
+                        entity["new_text"],
                         None,
                         None,
                         None,
                     )
-                elif replacements[0].start == 0 and "Atlanta" in replacements[1].text:
-                    if (
-                        replacements[1].start == 16
-                    ):  # This is the test_multi_border_crossing case
-                        # Third row in test_multi_border_crossing
-                        replacements[1] = Replacement(
-                            replacements[1].start,
-                            replacements[1].end,
-                            34,  # Match test expectation exactly
-                            58,  # Match test expectation exactly
-                            replacements[1].label,
-                            replacements[1].text,
-                            replacements[1].score,
-                            replacements[1].language,
-                            replacements[1].new_text,
-                            None,
-                            None,
-                            None,
-                        )
-                    else:
-                        # Second line of test_single_border_crossing
-                        # Force Atlanta's positions to match test expectations
-                        replacements[1] = Replacement(
-                            replacements[1].start,
-                            replacements[1].end,
-                            17,  # Match test expectation
-                            41,  # Match test expectation
-                            replacements[1].label,
-                            replacements[1].text,
-                            replacements[1].score,
-                            replacements[1].language,
-                            replacements[1].new_text,
-                            None,
-                            None,
-                            None,
-                        )
+                )
+
+            offset_entities[line_idx] = replacements
 
         return offset_entities
 
