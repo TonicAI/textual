@@ -83,7 +83,8 @@ def test_occurences_pagination(textual: TextualNer, created_datasets):
     file: DatasetFile = list(filter(lambda x: x.name=='file.txt', processed_files))[0]
     # Which label a bare number gets (NUMERIC_VALUE, CREDIT_CARD, ...) depends on the model, so
     # compare paginated results against a single unpaginated fetch rather than a fixed label count.
-    file._pii_occurence_file_limit=5
+    page_size = 5
+    file._pii_occurence_file_limit=page_size
     paged = file.get_entities()
     paged_mixed = file.get_entities([PiiType.NUMERIC_VALUE, 'NAME_FAMILY']) #we add a string value to make sure we support both str and piitype instances
 
@@ -94,8 +95,10 @@ def test_occurences_pagination(textual: TextualNer, created_datasets):
     assert occurrence_keys(paged) == occurrence_keys(unpaged), 'failed pagination'
     assert occurrence_keys(paged_mixed) == occurrence_keys(unpaged_mixed), 'failed pagination'
 
+    # The model can miss a bare number now and then, so require only enough occurrences to span
+    # several pages rather than every number, which would test recall instead of pagination.
     found = {o['entity'] for occurrences in paged.values() for o in occurrences}
-    assert {str(r) for r in random_numbers} <= found, 'failed pagination'
+    assert len(found & {str(r) for r in random_numbers}) > 2 * page_size, 'failed pagination'
 
 def occurrence_keys(entities):
     return sorted((pii_type, o['entity'], o['head'], o['tail']) for pii_type, occurrences in entities.items() for o in occurrences)
