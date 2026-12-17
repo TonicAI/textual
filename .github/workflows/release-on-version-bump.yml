@@ -1,0 +1,58 @@
+name: Release On Version Bump
+
+# Cuts a release when a merge to main carries a version in pyproject.toml that has no tag yet.
+# A release created with GITHUB_TOKEN does not trigger other workflows, so the publish workflow
+# is called directly instead of relying on its release trigger.
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ pyproject.toml ]
+
+concurrency:
+  group: release-on-version-bump
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      created: ${{ steps.release.outputs.created }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Read version
+      id: version
+      run: |
+        version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['tool']['poetry']['version'])")
+        init_version=$(python3 -c "import re; print(re.search(r'__version__ = \"(.+)\"', open('tonic_textual/__init__.py').read()).group(1))")
+        if [ "$version" != "$init_version" ]; then
+          echo "::error::pyproject.toml version $version does not match tonic_textual/__init__.py version $init_version"
+          exit 1
+        fi
+        echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+    - name: Create release if the tag is new
+      id: release
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ steps.version.outputs.tag }}
+      run: |
+        if gh release view "$TAG" > /dev/null 2>&1; then
+          echo "Release $TAG already exists; nothing to do."
+          echo "created=false" >> "$GITHUB_OUTPUT"
+        else
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+          echo "created=true" >> "$GITHUB_OUTPUT"
+        fi
+
+  publish:
+    needs: release
+    if: needs.release.outputs.created == 'true'
+    uses: ./.github/workflows/python-publish.yml
+    with:
+      release_name: ${{ needs.release.outputs.tag }}
+    secrets: inherit
