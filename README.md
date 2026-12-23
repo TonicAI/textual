@@ -37,7 +37,7 @@
 
 <a href="https://www.tonic.ai/products/textual" target="_blank">Tonic Textual</a> detects and transforms PII/PHI across free text, documents, and images in 50+ languages. Use it to prepare safe training data, generate realistic test datasets, build compliant RAG pipelines, or redact sensitive documents at scale.
 
-This Python SDK provides programmatic access to Textual's NER, synthesis, and document parsing capabilities. It also supports automating Textual's UI-based dataset and pipeline workflows.
+This Python SDK provides programmatic access to Textual's NER, synthesis, and document parsing capabilities. It also supports automating Textual's UI-based dataset workflows.
 
 
 ## Key Features
@@ -262,9 +262,9 @@ _For more examples, refer to the [Textual SDK documentation](https://tonic-textu
 
 ## 💻 UI automation
 
-The Textual UI supports file redaction and parsing. It provides an experience for users to orchestrate jobs and process files at scale. It supports integrations with various bucket solutions such as Amazon S3, as well as systems such as Sharepoint and Databricks Unity Catalog volumes.
+The Textual UI supports file redaction and parsing. It provides an experience for users to orchestrate jobs and process files at scale. It supports integrations with various bucket solutions such as Amazon S3, as well as systems such as Sharepoint.
 
-You can use the SDK for actions such as building smart pipelines (for parsing) and dataset collections (for file redaction).
+You can use the SDK for actions such as building dataset collections (for file redaction).
 
 _For more examples, refer to the [Textual SDK documentation](https://tonic-textual-sdk.readthedocs-hosted.com/en/latest/)_
 
