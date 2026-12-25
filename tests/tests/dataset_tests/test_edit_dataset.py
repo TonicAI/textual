@@ -55,6 +55,63 @@ def test_edit_dataset_with_copied_metadata_and_config(textual, created_datasets)
     assert dataset2.generator_metadata[PiiType.PERSON_AGE.name].metadata.age_shift_in_years == 10
 
 
+def test_renaming_a_dataset_keeps_its_generator_metadata(textual, created_datasets):
+    name1 = str(uuid.uuid4())
+    name2 = str(uuid.uuid4())
+    dataset = textual.create_dataset(name1)
+    created_datasets.extend([name1, name2])
+    dataset.edit(
+        generator_metadata={
+            PiiType.PERSON_AGE: PersonAgeGeneratorMetadata(
+                metadata=AgeShiftMetadata(age_shift_in_years=10)
+            )
+        }
+    )
+
+    dataset.edit(name=name2)
+
+    dataset = textual.get_dataset(name2)
+    assert dataset.generator_metadata[PiiType.PERSON_AGE.name].metadata.age_shift_in_years == 10
+
+
+def test_copy_from_dataset(textual, created_datasets):
+    source_name = str(uuid.uuid4())
+    target_name = str(uuid.uuid4())
+    source = textual.create_dataset(source_name)
+    created_datasets.append(source_name)
+    target = textual.create_dataset(target_name)
+    created_datasets.append(target_name)
+    source.edit(
+        generator_config={PiiType.NAME_GIVEN.name: PiiState.Synthesis},
+        generator_metadata={
+            PiiType.PERSON_AGE: PersonAgeGeneratorMetadata(
+                metadata=AgeShiftMetadata(age_shift_in_years=10)
+            )
+        },
+        label_block_lists={"NAME_GIVEN": ["Block.*"]},
+        label_allow_lists={"ORGANIZATION": ["Allow.*"]},
+        docx_image_policy_name=docx_image_policy.ignore,
+        docx_comment_policy_name=docx_comment_policy.ignore,
+        docx_table_policy_name=docx_table_policy.remove,
+        pdf_signature_policy_name=pdf_signature_policy.ignore,
+        pdf_synth_mode_policy_name=pdf_synth_mode_policy.V2,
+    )
+
+    target.edit(copy_from_dataset=textual.get_dataset(source_name))
+
+    target = textual.get_dataset(target_name)
+    assert target.name == target_name
+    assert target.generator_config[PiiType.NAME_GIVEN.name] == PiiState.Synthesis
+    assert target.generator_metadata[PiiType.PERSON_AGE.name].metadata.age_shift_in_years == 10
+    assert target.label_block_lists == {"NAME_GIVEN": ["Block.*"]}
+    assert target.label_allow_lists == {"ORGANIZATION": ["Allow.*"]}
+    assert target.docx_image_policy == docx_image_policy.ignore
+    assert target.docx_comment_policy == docx_comment_policy.ignore
+    assert target.docx_table_policy == docx_table_policy.remove
+    assert target.pdf_signature_policy == pdf_signature_policy.ignore
+    assert target.pdf_synth_mode_policy == pdf_synth_mode_policy.V2
+
+
 def test_edit_datasetname_to_conflict(textual, created_datasets):
     # name must be unique. if you already have a dataset, fetch it using get_dataset()
     name1 = str(uuid.uuid4())

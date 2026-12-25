@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import io
-from typing import List, Dict, Optional, Any
+from enum import Enum
+from typing import List, Dict, Optional, Any, Union
 import os
 import json
 from tqdm import tqdm
@@ -35,6 +36,11 @@ from tonic_textual.generator_utils import convert_generator_metadata_to_payload,
     validate_generator_metadata, convert_payload_to_generator_config, convert_payload_to_generator_metadata, convert_generator_config_to_payload, \
     convert_removed_generator_config_keys_to_payload
 from tonic_textual.services.datasetfile import DatasetFileService
+
+
+def _policy_to_payload(policy: Union[Enum, str]) -> str:
+    # Datasets loaded from the API hold their policies as plain strings.
+    return policy.name if isinstance(policy, Enum) else policy
 
 
 class Dataset:
@@ -225,7 +231,9 @@ class Dataset:
         pdf_synth_mode_policy_name: Optional[pdf_synth_mode_policy] = None
             The policy for which version of PDF synthesis to use.  Options are V1 and V2.
         copy_from_dataset: Optional[Dataset]
-            Another dataset object to copy settings from. This parameter is mutually exclusive with the other parameters.
+            Another dataset object to copy settings from. Copies the generator configuration and metadata,
+            the block and allow lists, and the policies that this method can set. Other dataset settings are
+            not copied. This parameter is mutually exclusive with the parameters for those settings.
         removed_generator_config_keys: Optional[List[str]]
             "<CUSTOM_ENTITY>:<LABEL>" keys to remove from the dataset's generator_config, so that
             those labels follow the "<CUSTOM_ENTITY>" setting again.
@@ -249,6 +257,7 @@ class Dataset:
                 label_allow_lists,
                 docx_image_policy_name,
                 docx_comment_policy_name,
+                docx_table_policy_name,
                 pdf_signature_policy_name,
                 pdf_synth_mode_policy_name
             ]
@@ -279,16 +288,11 @@ class Dataset:
             )
 
         if copy_from_dataset is not None:
-            generator_config = copy_from_dataset.generator_config
-            generator_metadata = copy_from_dataset.generator_metadata
-            label_block_lists = {
-                pii_type: lbl["regexes"]
-                for pii_type, lbl in copy_from_dataset.label_block_lists.items()
-            }
-            label_allow_lists = {
-                pii_type: lbl["regexes"]
-                for pii_type, lbl in copy_from_dataset.label_allow_lists.items()
-            }
+            generator_config = copy_from_dataset.generator_config or {}
+            # A copy replaces this dataset's metadata, so a source without any clears it.
+            generator_metadata = copy_from_dataset.generator_metadata or {}
+            label_block_lists = copy_from_dataset.label_block_lists
+            label_allow_lists = copy_from_dataset.label_allow_lists
             docx_image_policy_name = copy_from_dataset.docx_image_policy
             docx_comment_policy_name = copy_from_dataset.docx_comment_policy
             docx_table_policy_name = copy_from_dataset.docx_table_policy
@@ -298,10 +302,12 @@ class Dataset:
         data = {
             "id": self.id,
             "name": name if name is not None and len(name) > 0 else self.name,
-            "generatorSetup": convert_generator_config_to_payload(generator_config)
         }
 
-        # The API replaces the stored metadata with whatever is sent, so an empty value would clear it.
+        # The API replaces the stored metadata with whatever is sent, and servers older than v412 do the
+        # same with the generator setup, so an empty value would clear them.
+        if generator_config is not None:
+            data["generatorSetup"] = convert_generator_config_to_payload(generator_config)
         if generator_metadata is not None:
             data["generatorMetadata"] = convert_generator_metadata_to_payload(generator_metadata)
         if removed_generator_setup_keys:
@@ -317,15 +323,15 @@ class Dataset:
                 for k, v in label_allow_lists.items()
             }
         if docx_image_policy_name is not None:
-            data["docXImagePolicy"] = docx_image_policy_name.name
+            data["docXImagePolicy"] = _policy_to_payload(docx_image_policy_name)
         if docx_comment_policy_name is not None:
-            data["docXCommentPolicy"] = docx_comment_policy_name.name
+            data["docXCommentPolicy"] = _policy_to_payload(docx_comment_policy_name)
         if docx_table_policy_name is not None:
-            data["docXTablePolicy"] = docx_table_policy_name.name
+            data["docXTablePolicy"] = _policy_to_payload(docx_table_policy_name)
         if pdf_signature_policy_name is not None:
-            data["pdfSignaturePolicy"] = pdf_signature_policy_name.name
+            data["pdfSignaturePolicy"] = _policy_to_payload(pdf_signature_policy_name)
         if pdf_synth_mode_policy_name is not None:
-            data["pdfSynthModePolicy"] = pdf_synth_mode_policy_name.name
+            data["pdfSynthModePolicy"] = _policy_to_payload(pdf_synth_mode_policy_name)
 
         try:
             new_dataset = self.client.http_put(
