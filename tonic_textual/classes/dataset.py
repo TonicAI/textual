@@ -202,10 +202,12 @@ class Dataset:
             a single label predicted by a multiclass custom entity that is enabled on the
             dataset, and takes precedence over the "<CUSTOM_ENTITY>" key. Entries are merged
             into the dataset's existing configuration, so leaving a key out does not remove it.
-        generator_metadata: Dict[str, BaseMetadata]
+        generator_metadata: Optional[Dict[str, BaseMetadata]]
             A dictionary of sensitive data entities. For each entity, indicates
             generator configuration in case synthesis is selected.  Values must
-            be of types appropriate to the PII type.            
+            be of types appropriate to the PII type. Replaces all of the dataset's
+            existing generator metadata. Leave it out to keep the existing metadata,
+            or pass an empty dictionary to clear it.
         label_block_lists: Optional[Dict[str, List[str]]]
             A dictionary of (entity type, ignored entities). When an entity of the specified type matches a regular expression in the list,
             the value is ignored and not redacted or synthesized.
@@ -296,10 +298,12 @@ class Dataset:
         data = {
             "id": self.id,
             "name": name if name is not None and len(name) > 0 else self.name,
-            "generatorSetup": convert_generator_config_to_payload(generator_config),
-            "generatorMetadata": convert_generator_metadata_to_payload(generator_metadata)
+            "generatorSetup": convert_generator_config_to_payload(generator_config)
         }
 
+        # The API replaces the stored metadata with whatever is sent, so an empty value would clear it.
+        if generator_metadata is not None:
+            data["generatorMetadata"] = convert_generator_metadata_to_payload(generator_metadata)
         if removed_generator_setup_keys:
             data["removedGeneratorSetupKeys"] = removed_generator_setup_keys
         if label_block_lists is not None:
