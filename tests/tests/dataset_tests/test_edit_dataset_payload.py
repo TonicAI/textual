@@ -1,5 +1,6 @@
 import pytest
 
+from tests.utils.generator_metadata_utils import every_kind_of_generator_metadata
 from tonic_textual.classes.dataset import Dataset
 from tonic_textual.classes.enums.file_redaction_policies import (
     docx_comment_policy,
@@ -78,16 +79,36 @@ def test_edit_with_only_label_lists_does_not_send_generator_settings():
     }
 
 
+@pytest.mark.parametrize(
+    "edit_args, expected_settings",
+    [
+        ({"generator_config": {"NAME_GIVEN": PiiState.Synthesis}}, {"generatorSetup": {"NAME_GIVEN": "Synthesis"}}),
+        ({"generator_metadata": {}}, {"generatorMetadata": {}}),
+        ({"label_block_lists": {}}, {"labelBlockLists": {}}),
+        ({"label_allow_lists": {}}, {"labelAllowLists": {}}),
+        ({"docx_image_policy_name": docx_image_policy.ignore}, {"docXImagePolicy": "ignore"}),
+        ({"docx_comment_policy_name": docx_comment_policy.ignore}, {"docXCommentPolicy": "ignore"}),
+        ({"docx_table_policy_name": docx_table_policy.remove}, {"docXTablePolicy": "remove"}),
+        ({"pdf_signature_policy_name": pdf_signature_policy.ignore}, {"pdfSignaturePolicy": "ignore"}),
+        ({"pdf_synth_mode_policy_name": pdf_synth_mode_policy.V5}, {"pdfSynthModePolicy": "V5"}),
+        ({"removed_generator_config_keys": ["MODEL:LABEL"]}, {"removedGeneratorSetupKeys": ["MODEL:LABEL"]}),
+    ],
+    ids=lambda value: next(iter(value)),
+)
+def test_editing_one_setting_sends_no_other_setting(edit_args, expected_settings):
+    assert get_edit_request(**edit_args) == {
+        "id": "dataset-id",
+        "name": "dataset",
+        **expected_settings,
+    }
+
+
 def test_edit_with_generator_metadata_sends_it():
     request = get_edit_request(generator_metadata=AGE_METADATA)
 
     assert request["generatorMetadata"] == {
         PiiType.PERSON_AGE: AGE_METADATA[PiiType.PERSON_AGE].to_payload()
     }
-
-
-def test_edit_with_empty_generator_metadata_clears_it():
-    assert get_edit_request(generator_metadata={})["generatorMetadata"] == {}
 
 
 @pytest.mark.parametrize("source_metadata", [None, {}])
@@ -135,6 +156,35 @@ def test_copying_a_dataset_loaded_from_the_api_copies_its_settings():
     }
 
 
+def test_copying_sends_every_kind_of_generator_metadata():
+    metadata = every_kind_of_generator_metadata()
+    source = make_dataset(RecordingHttpClient(), metadata)
+
+    assert get_edit_request(copy_from_dataset=source)["generatorMetadata"] == {
+        pii_type: value.to_payload() for pii_type, value in metadata.items()
+    }
+
+
+def test_copying_a_dataset_without_settings_clears_them():
+    source = make_dataset(RecordingHttpClient(), None)
+    source.generator_config = None
+
+    request = get_edit_request(copy_from_dataset=source)
+
+    assert request["generatorSetup"] == {}
+    assert request["labelBlockLists"] == {}
+    assert request["labelAllowLists"] == {}
+
+
+def test_copying_can_also_rename():
+    source = make_dataset(RecordingHttpClient(), AGE_METADATA)
+
+    request = get_edit_request(name="renamed", copy_from_dataset=source)
+
+    assert request["name"] == "renamed"
+    assert PiiType.PERSON_AGE in request["generatorMetadata"]
+
+
 def test_edit_sends_policy_enum_names():
     request = get_edit_request(
         docx_image_policy_name=docx_image_policy.ignore,
@@ -152,10 +202,25 @@ def test_edit_sends_policy_enum_names():
     assert request["pdfSynthModePolicy"] == "V5"
 
 
-def test_table_policy_cannot_be_combined_with_copying():
-    dataset = make_dataset(RecordingHttpClient(), {})
+@pytest.mark.parametrize(
+    "edit_args",
+    [
+        {"generator_config": {}},
+        {"generator_metadata": {}},
+        {"label_block_lists": {}},
+        {"label_allow_lists": {}},
+        {"docx_image_policy_name": docx_image_policy.ignore},
+        {"docx_comment_policy_name": docx_comment_policy.ignore},
+        {"docx_table_policy_name": docx_table_policy.remove},
+        {"pdf_signature_policy_name": pdf_signature_policy.ignore},
+        {"pdf_synth_mode_policy_name": pdf_synth_mode_policy.V5},
+    ],
+    ids=lambda value: next(iter(value)),
+)
+def test_copying_cannot_be_combined_with_a_setting(edit_args):
+    client = RecordingHttpClient()
+    dataset = make_dataset(client, {})
 
     with pytest.raises(BadArgumentsException):
-        dataset.edit(
-            copy_from_dataset=dataset, docx_table_policy_name=docx_table_policy.remove
-        )
+        dataset.edit(copy_from_dataset=dataset, **edit_args)
+    assert client.request_data is None
