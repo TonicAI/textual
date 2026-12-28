@@ -448,8 +448,8 @@ def test_single_border_crossing():
             {
                 "start": 32,
                 "end": 34,
-                "new_start": 32,
-                "new_end": 51,
+                "new_start": 46,
+                "new_end": 65,
                 "label": "NAME_GIVEN",
                 "text": "Ad\\nam",
                 "score": 0.9,
@@ -479,8 +479,8 @@ def test_single_border_crossing():
             {
                 "start": 17,
                 "end": 24,
-                "new_start": 17,
-                "new_end": 41,
+                "new_start": 34,
+                "new_end": 58,
                 "label": "LOCATION_CITY",
                 "text": "Atlanta",
                 "score": 0.9,
@@ -563,8 +563,8 @@ def test_multi_border_crossing():
             {
                 "start": 32,
                 "end": 34,
-                "new_start": 32,
-                "new_end": 51,
+                "new_start": 46,
+                "new_end": 65,
                 "label": "NAME_GIVEN",
                 "text": "ad\\na\\nm",
                 "score": 0.9,
@@ -1116,3 +1116,94 @@ def test_overlapping_entities():
     assert response[0].de_identify_results[1].text == "New York City"
     assert response[0].de_identify_results[1].start == 20
     assert response[0].de_identify_results[1].end == 33
+
+
+def _redact_by_swapping(swaps):
+    """Builds a redact function that replaces each (original, replacement) pair in order."""
+
+    def redact(text) -> RedactionResponse:
+        entities = []
+        redacted = ""
+        cursor = 0
+        for original, replacement in swaps:
+            start = text.index(original, cursor)
+            end = start + len(original)
+            redacted += text[cursor:start]
+            new_start = len(redacted)
+            redacted += replacement
+            entities.append(
+                Replacement(
+                    start,
+                    end,
+                    new_start,
+                    new_start + len(replacement),
+                    "NAME_GIVEN",
+                    original,
+                    0.9,
+                    "en",
+                    replacement,
+                )
+            )
+            cursor = end
+        redacted += text[cursor:]
+        return RedactionResponse(text, redacted, -1, entities)
+
+    return redact
+
+
+# Every entity's new_start/new_end must slice its replacement out of the redacted row
+@pytest.mark.parametrize(
+    "rows, swaps, expected_redacted_rows",
+    [
+        (
+            ["Bob moved to Atlanta"],
+            [("Bob", "Sam"), ("Atlanta", "Houston")],
+            ["Sam moved to Houston"],
+        ),
+        (
+            ["Bob and Ann met Cal"],
+            [("Bob", "Sam"), ("Ann", "Annabelle"), ("Cal", "Carl")],
+            ["Sam and Annabelle met Carl"],
+        ),
+        (
+            ["Al and Bo met Cy and Di"],
+            [("Al", "Albert"), ("Bo", "B"), ("Cy", "Cyrus"), ("Di", "Diana")],
+            ["Albert and B met Cyrus and Diana"],
+        ),
+        (
+            ["Al lives in Atlanta", "Bo lives in Boston with Cy"],
+            [("Al", "Albert"), ("Atlanta", "Rome"), ("Bo", "Roberta"), ("Cy", "C")],
+            ["Albert lives in Rome", "Roberta lives in Boston with C"],
+        ),
+        (
+            ["Al met Jo", "hn in Atlanta"],
+            [("Al", "Albert"), ("Jo\nhn", "Christopher"), ("Atlanta", "Rome")],
+            ["Albert met Christopher", "Christopher in Rome"],
+        ),
+    ],
+)
+def test_new_offsets_slice_replacement_from_redacted_row(
+    rows, swaps, expected_redacted_rows
+):
+    helper = CsvHelper()
+    csv_file = io.StringIO()
+    writer = csv.writer(csv_file)
+    writer.writerow(["text"])
+    writer.writerows([row] for row in rows)
+    csv_file.seek(0)
+
+    response = helper.redact(
+        csv_file, True, None, lambda x: x["text"], _redact_by_swapping(swaps)
+    )
+
+    assert [r.redacted_text for r in response] == expected_redacted_rows
+    entity_count = 0
+    for row in response:
+        for entity in row.de_identify_results:
+            entity_count += 1
+            assert (
+                row.redacted_text[entity.new_start : entity.new_end] == entity.new_text
+            )
+    # The entity that crosses the row boundary is reported once on each row it touches
+    crossing_count = sum(1 for original, _ in swaps if "\n" in original)
+    assert entity_count == len(swaps) + crossing_count
