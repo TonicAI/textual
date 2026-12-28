@@ -64,6 +64,20 @@ def test_edit_sends_only_the_settings_it_was_given():
     assert get_edit_request(name="renamed") == {"id": "dataset-id", "name": "renamed"}
 
 
+def test_edit_with_only_label_lists_does_not_send_generator_settings():
+    request = get_edit_request(
+        label_block_lists={"NAME_GIVEN": ["Block.*"]},
+        label_allow_lists={"ORGANIZATION": ["Allow.*"]},
+    )
+
+    assert request == {
+        "id": "dataset-id",
+        "name": "dataset",
+        "labelBlockLists": {"NAME_GIVEN": {"regexes": ["Block.*"]}},
+        "labelAllowLists": {"ORGANIZATION": {"regexes": ["Allow.*"]}},
+    }
+
+
 def test_edit_with_generator_metadata_sends_it():
     request = get_edit_request(generator_metadata=AGE_METADATA)
 
