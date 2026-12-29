@@ -250,6 +250,26 @@ def test_age(textual: TextualNer):
 
     textual.delete_dataset(ds.name)
 
+def test_age_shift_still_applies_after_a_rename(textual: TextualNer):
+    ds = textual.create_dataset(str(uuid.uuid4()) + 'age-rename')
+    try:
+        file = ds.add_file(file_name='test.txt', file=create_file_stream("I am 38 years old"))
+        gc = {pii_type: PiiState.Off for pii_type in PiiType}
+        gc['PERSON_AGE'] = PiiState.Synthesis
+        ds.edit(
+            generator_config=gc,
+            generator_metadata={'PERSON_AGE': PersonAgeGeneratorMetadata(metadata=AgeShiftMetadata(age_shift_in_years=1000))})
+
+        ds.edit(name=ds.name + '-renamed')
+        wait_for_file_processing(textual, ds.name)
+
+        output = get_file_content(file.download()).strip()
+        age = int(re.match(r'.*\s(\d+).*', output).group(1))
+        # The default shift of 7 years gives at most 45.
+        assert age > 45
+    finally:
+        textual.delete_dataset(ds.name)
+
 def get_file_content(file) -> str:
     return file.decode('utf-8')
 
