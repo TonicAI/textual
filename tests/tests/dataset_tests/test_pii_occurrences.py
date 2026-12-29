@@ -64,6 +64,8 @@ def test_occurences_pagination(textual: TextualNer, created_datasets):
     ds_name = str(uuid.uuid4()) + 'test-occurences-pagination'
     ds = textual.create_dataset(ds_name)
     created_datasets.append(ds_name)
+    # New datasets ignore NUMERIC_VALUE, and ignored types have no occurrences.
+    ds.edit(generator_config={'NUMERIC_VALUE': 'Redaction'})
     ds.add_file(file_name = 'file.txt', file = create_file_stream(document))
 
     retries = 0
